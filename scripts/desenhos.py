@@ -29,16 +29,24 @@ PALAVRAS = [
     ("investimentos", ("invest", "stock", "chart", "graph", "growth", "profit")),
     ("economia", ("piggy", "saving", "save")),
     ("riqueza", ("rich", "wealth", "vault")),
+    ("aposentadoria", ("retire", "pension", "beach", "elderly", "grandparent")),
+    ("impostos", ("tax", "irpf", "income tax", "tax form")),
+    ("imoveis", ("house", "home", "rent", "mortgage", "property", "real estate", "apartment")),
+    ("emergencia", ("emergency", "umbrella", "rainy", "insurance", "safety net", "reserve")),
+    ("familia", ("family", "child", "kid", "parents", "couple")),
+    ("digital", ("smartphone", "phone", "online", "digital", "transfer", "mobile")),
     ("planejamento", ("notebook", "notepad", "pencil", "plan", "checklist", "list", "budget", "calendar")),
     ("consumo", ("shop", "buy", "store", "market", "purchase")),
     ("metas", ("goal", "target", "dream")),
-    ("trabalho", ("salary", "job", "work", "laptop", "desk")),
+    ("trabalho", ("salary", "job", "work", "laptop", "desk", "office")),
     ("dinheiro", ("coin", "cash", "money", "wallet", "calculator")),
     ("educacao_financeira", ("building", "official", "school", "book", "learn", "study", "bank")),
 ]
 _cf_ok = None       # modelo da Cloudflare que funcionou
 _cf_morta = False   # Cloudflare falhou em todos os modelos: não insiste nas outras cenas
 _pol_morta = False  # Pollinations falhou: não insiste nas outras cenas
+_ultimo_pol = 0.0   # hora do último pedido ao Pollinations
+LIMITE_POL = 46     # segundos entre imagens no plano grátis
 
 
 def _conta():
@@ -81,20 +89,27 @@ def _cloudflare(descricao):
     return None
 
 
-def _pollinations(descricao, tentativas=3):
-    """Bytes da imagem ou None."""
-    global _pol_morta
+def _pollinations(descricao, tentativas=4):
+    """Bytes da imagem ou None. O plano grátis aceita 1 imagem a cada ~45 s, então o código espera."""
+    global _pol_morta, _ultimo_pol
     if _pol_morta:
         return None
     prompt = quote(ESTILO + descricao)
     for i in range(tentativas):
+        espera = LIMITE_POL - (time.time() - _ultimo_pol)
+        if espera > 0:
+            print(f"   ⏳ Pollinations: aguardando {int(espera)}s (limite do plano grátis)")
+            time.sleep(espera)
         try:
             url = (f"https://image.pollinations.ai/prompt/{prompt}"
                    f"?width=1024&height=1024&model=flux&nologo=true&seed={random.randint(1, 999999)}")
-            r = requests.get(url, timeout=60)
+            _ultimo_pol = time.time()
+            r = requests.get(url, timeout=90)
             if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/") and len(r.content) > 5000:
-                time.sleep(2)  # respeita o limite do serviço gratuito
                 return r.content
+            if r.status_code in (402, 429):  # limite do plano grátis: espera a janela inteira e tenta de novo
+                print(f"   ⚠️ Pollinations ({i + 1}/{tentativas}): limite atingido, vai esperar")
+                continue
             raise RuntimeError(f"{r.status_code}: {r.text[:150]}")
         except Exception as e:
             print(f"   ⚠️ Pollinations ({i + 1}/{tentativas}): {e}")
@@ -121,16 +136,23 @@ def _local(descricao, saida_png):
         print(f"   ⚠️ banco local indisponível (precisa de pillow e scripts/desenho.py): {e}")
         return False
     categoria = _categoria(descricao)
-    # a variação (1 a 50) vem do texto da cena: cenas diferentes -> desenhos diferentes
-    numero = desenho.CATEGORIAS.index(categoria) * 50 + 1 + zlib.crc32(descricao.encode("utf-8")) % 50
-    try:
-        img = desenho.gerar_ilustracao(numero, rotulo=False)
-    except TypeError:  # desenho.py original (sem o parâmetro rotulo): o corte abaixo já tira a faixa de texto
-        img = desenho.gerar_ilustracao(numero)
-    img = img.convert("RGB")
-    corte = img.crop((180, 90, 1180, 610)).resize((LARGURA_V, 562), Image.LANCZOS)
+    semente = zlib.crc32(descricao.encode("utf-8"))  # mesma cena -> mesmo desenho; cenas diferentes -> desenhos diferentes
     tela = Image.new("RGB", (LARGURA_V, ALTURA_V), (250, 250, 246))
-    tela.paste(corte, (0, 480))
+    if hasattr(desenho, "gerar_por_categoria"):  # desenho.py novo (1080x1080, milhares de combinações)
+        if categoria not in desenho.CATEGORIAS:
+            categoria = "dinheiro"
+        img = desenho.gerar_por_categoria(categoria, semente).convert("RGB")
+        tela.paste(img, (0, 420))
+    else:  # desenho.py antigo (1280x720)
+        if categoria not in desenho.CATEGORIAS:
+            categoria = "dinheiro"
+        numero = desenho.CATEGORIAS.index(categoria) * 50 + 1 + semente % 50
+        try:
+            img = desenho.gerar_ilustracao(numero, rotulo=False)
+        except TypeError:
+            img = desenho.gerar_ilustracao(numero)
+        corte = img.convert("RGB").crop((180, 90, 1180, 610)).resize((LARGURA_V, 562), Image.LANCZOS)
+        tela.paste(corte, (0, 480))
     tela.save(saida_png)
     return True
 
