@@ -18,7 +18,8 @@ def disponivel():
     return bool(os.getenv("CLOUDFLARE_ACCOUNT_ID") and os.getenv("CLOUDFLARE_API_TOKEN"))
 
 
-def _gerar_um(descricao, saida_png, tentativas=3):
+def gerar_desenho(descricao, saida_png, tentativas=3):
+    """Gera um desenho e salva em saida_png. Retorna True/False."""
     conta = os.environ["CLOUDFLARE_ACCOUNT_ID"]
     token = os.environ["CLOUDFLARE_API_TOKEN"]
     url = f"https://api.cloudflare.com/client/v4/accounts/{conta}/ai/run/{MODELO}"
@@ -31,9 +32,8 @@ def _gerar_um(descricao, saida_png, tentativas=3):
                 timeout=90,
             )
             r.raise_for_status()
-            img = base64.b64decode(r.json()["result"]["image"])
             with open(saida_png, "wb") as f:
-                f.write(img)
+                f.write(base64.b64decode(r.json()["result"]["image"]))
             return True
         except Exception as e:
             print(f"   ⚠️ desenho falhou ({i + 1}/{tentativas}): {e}")
@@ -41,8 +41,8 @@ def _gerar_um(descricao, saida_png, tentativas=3):
     return False
 
 
-def _para_vertical(png_in, png_out):
-    # 1024x1024 -> 1080x1920 com fundo cinza claro (igual ao do desenho)
+def para_vertical(png_in, png_out):
+    """1024x1024 -> 1080x1920 com fundo cinza claro."""
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-i", png_in,
          "-vf", "scale=1080:1080,pad=1080:1920:0:420:color=0xEEEEEE", png_out],
@@ -51,20 +51,18 @@ def _para_vertical(png_in, png_out):
 
 
 def gerar_desenhos(prompts, pasta):
-    """Retorna uma lista de caminhos de imagem; '' nas cenas em que o desenho falhou."""
+    """Lista de caminhos de imagem; '' nas cenas em que o desenho falhou."""
     os.makedirs(pasta, exist_ok=True)
     caminhos = []
     for n, desc in enumerate(prompts):
-        bruto = f"{pasta}/cena_{n}_raw.png"
-        final = f"{pasta}/cena_{n}.png"
-        ok = bool(desc) and _gerar_um(desc, bruto)
-        if ok:
-            try:
-                _para_vertical(bruto, final)
+        bruto, final = f"{pasta}/cena_{n}_raw.png", f"{pasta}/cena_{n}.png"
+        try:
+            if desc and gerar_desenho(desc, bruto):
+                para_vertical(bruto, final)
                 print(f"   🎨 desenho {n + 1}/{len(prompts)} ok")
                 caminhos.append(final)
                 continue
-            except Exception as e:
-                print(f"   ⚠️ erro ao ajustar o desenho {n + 1}: {e}")
+        except Exception as e:
+            print(f"   ⚠️ erro no desenho {n + 1}: {e}")
         caminhos.append("")
     return caminhos
