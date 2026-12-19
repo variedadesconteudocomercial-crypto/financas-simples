@@ -123,7 +123,11 @@ def _local(descricao, saida_png):
     categoria = _categoria(descricao)
     # a variação (1 a 50) vem do texto da cena: cenas diferentes -> desenhos diferentes
     numero = desenho.CATEGORIAS.index(categoria) * 50 + 1 + zlib.crc32(descricao.encode("utf-8")) % 50
-    img = desenho.gerar_ilustracao(numero, rotulo=False).convert("RGB")
+    try:
+        img = desenho.gerar_ilustracao(numero, rotulo=False)
+    except TypeError:  # desenho.py original (sem o parâmetro rotulo): o corte abaixo já tira a faixa de texto
+        img = desenho.gerar_ilustracao(numero)
+    img = img.convert("RGB")
     corte = img.crop((180, 90, 1180, 610)).resize((LARGURA_V, 562), Image.LANCZOS)
     tela = Image.new("RGB", (LARGURA_V, ALTURA_V), (250, 250, 246))
     tela.paste(corte, (0, 480))
